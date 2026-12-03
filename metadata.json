@@ -1,0 +1,6 @@
+{
+  "name": "TaniJabar — Harga Sayur & Panen Jawa Barat",
+  "description": "Aplikasi pantauan harga sayuran Jawa Barat real-time, analisis tren bulanan, perencanaan panen optimal, forum komunitas petani, panduan suara ramah lansia, ekspor PDF, dan mode offline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
