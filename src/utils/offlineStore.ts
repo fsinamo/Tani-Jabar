@@ -66,7 +66,11 @@ export function loadDashboardSnapshot(): DashboardPayload | null {
   try {
     const raw = localStorage.getItem(DASHBOARD_CACHE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as DashboardPayload;
+    const parsed = JSON.parse(raw) as DashboardPayload;
+    if (!parsed || !Array.isArray(parsed.commodities) || parsed.commodities.length === 0) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -84,7 +88,9 @@ export function loadForumSnapshot(): ForumPost[] | null {
   try {
     const raw = localStorage.getItem(FORUM_CACHE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as ForumPost[];
+    const parsed = JSON.parse(raw) as ForumPost[];
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    return parsed;
   } catch {
     return null;
   }
@@ -143,7 +149,7 @@ export function loadA11yPreferences(): A11yPreferences {
     // fallback
   }
   return {
-    fontScale: 'large',
+    fontScale: 'normal',
     highContrast: false,
     speechRate: 0.88,
   };

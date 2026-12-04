@@ -13,6 +13,7 @@ import {DataSourcesPanel} from './components/DataSourcesPanel';
 import {PriceDashboard} from './components/PriceDashboard';
 import {ReportPriceModal} from './components/ReportPriceModal';
 import {TrendAndHarvest} from './components/TrendAndHarvest';
+import {createInitialStore} from './data/westJavaSeed';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
 import type {
   AgencySource,
@@ -49,24 +50,31 @@ import {
 export default function App() {
   const isOnline = useOnlineStatus();
   const initialPrefs = loadA11yPreferences();
+  const seedStore = createInitialStore();
   const initialDash = loadDashboardSnapshot();
   const initialForum = loadForumSnapshot();
 
   const [activeTab, setActiveTab] = useState<AppTab>('prices');
   const [commodities, setCommodities] = useState<CommodityPrice[]>(
-    initialDash?.commodities ?? [],
+    initialDash?.commodities?.length ? initialDash.commodities : seedStore.commodities,
   );
-  const [alerts, setAlerts] = useState<PriceAlert[]>(initialDash?.alerts ?? []);
-  const [agencies, setAgencies] = useState<AgencySource[]>(initialDash?.agencies ?? []);
+  const [alerts, setAlerts] = useState<PriceAlert[]>(
+    initialDash?.alerts?.length ? initialDash.alerts : seedStore.alerts,
+  );
+  const [agencies, setAgencies] = useState<AgencySource[]>(
+    initialDash?.agencies?.length ? initialDash.agencies : seedStore.agencies,
+  );
   const [lastSyncedAt, setLastSyncedAt] = useState<string>(
-    initialDash?.lastSyncedAt ?? new Date().toISOString(),
+    initialDash?.lastSyncedAt ?? seedStore.lastSyncedAt,
   );
-  const [forumPosts, setForumPosts] = useState<ForumPost[]>(initialForum ?? []);
-  const [loading, setLoading] = useState<boolean>(!initialDash);
+  const [forumPosts, setForumPosts] = useState<ForumPost[]>(
+    initialForum?.length ? initialForum : seedStore.forum,
+  );
+  const [loading, setLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string>('');
 
   const [selectedTrendCommodityId, setSelectedTrendCommodityId] = useState<string>(
-    initialDash?.commodities[0]?.id ?? 'cabai-merah-keriting',
+    (initialDash?.commodities?.[0] ?? seedStore.commodities[0])?.id ?? 'cabai-merah-keriting',
   );
 
   // Accessibility & Voice State
@@ -80,9 +88,13 @@ export default function App() {
   // Real-time WebSocket & Notifications
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [liveToast, setLiveToast] = useState<string>('');
-  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(
-    typeof Notification !== 'undefined' && Notification.permission === 'granted',
-  );
+  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
+    try {
+      return typeof Notification !== 'undefined' && Notification.permission === 'granted';
+    } catch {
+      return false;
+    }
+  });
 
   // Modals & Actions
   const [reportModalOpen, setReportModalOpen] = useState<boolean>(false);
@@ -119,18 +131,24 @@ export default function App() {
 
   const fetchInitialData = useCallback(async () => {
     try {
+      const fetchOpts: RequestInit = {
+        credentials: 'same-origin',
+        headers: {Accept: 'application/json'},
+      };
       const [dashRes, forumRes] = await Promise.all([
-        fetch('/api/dashboard'),
-        fetch('/api/forum'),
+        fetch('/api/dashboard', fetchOpts),
+        fetch('/api/forum', fetchOpts),
       ]);
-      if (dashRes.ok) {
+
+      const dashType = dashRes.headers.get('content-type') || '';
+      if (dashRes.ok && dashType.includes('application/json')) {
         const dashData = (await dashRes.json()) as DashboardPayload;
-        setCommodities(dashData.commodities);
-        setAlerts(dashData.alerts);
-        setAgencies(dashData.agencies);
-        setLastSyncedAt(dashData.lastSyncedAt);
-        saveDashboardSnapshot(dashData);
-        if (dashData.commodities.length > 0) {
+        if (Array.isArray(dashData.commodities) && dashData.commodities.length > 0) {
+          setCommodities(dashData.commodities);
+          setAlerts(Array.isArray(dashData.alerts) ? dashData.alerts : []);
+          setAgencies(Array.isArray(dashData.agencies) ? dashData.agencies : []);
+          setLastSyncedAt(dashData.lastSyncedAt || new Date().toISOString());
+          saveDashboardSnapshot(dashData);
           setSelectedTrendCommodityId((prev) =>
             dashData.commodities.some((c) => c.id === prev)
               ? prev
@@ -138,17 +156,20 @@ export default function App() {
           );
         }
       }
-      if (forumRes.ok) {
-        const forumData = (await forumRes.json()) as {posts: ForumPost[]};
-        setForumPosts(forumData.posts);
-        saveForumSnapshot(forumData.posts);
+
+      const forumType = forumRes.headers.get('content-type') || '';
+      if (forumRes.ok && forumType.includes('application/json')) {
+        const forumData = (await forumRes.json()) as {posts?: ForumPost[]};
+        if (Array.isArray(forumData.posts) && forumData.posts.length > 0) {
+          setForumPosts(forumData.posts);
+          saveForumSnapshot(forumData.posts);
+        }
       }
+
       setCachedBytes(getCachedStorageBytes());
       setLoadError('');
     } catch {
-      if (!loadDashboardSnapshot()) {
-        setLoadError('Tidak dapat memuat data harga saat ini. Periksa koneksi internet Anda.');
-      }
+      // Keep already-hydrated snapshot or bundled West Java seed data visible
     } finally {
       setLoading(false);
     }
@@ -238,24 +259,43 @@ export default function App() {
 
     const connect = () => {
       if (cancelled) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-      wsRef.current = ws;
+      let ws: WebSocket;
+      try {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+        wsRef.current = ws;
+      } catch {
+        setWsConnected(false);
+        return;
+      }
 
       ws.onopen = () => {
         if (!cancelled) setWsConnected(true);
+      };
+
+      ws.onerror = () => {
+        if (!cancelled) setWsConnected(false);
       };
 
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data) as WsEvent;
           if (msg.type === 'init') {
-            setCommodities(msg.payload.dashboard.commodities);
-            setAlerts(msg.payload.dashboard.alerts);
-            setAgencies(msg.payload.dashboard.agencies);
-            setLastSyncedAt(msg.payload.dashboard.lastSyncedAt);
-            setForumPosts(msg.payload.forum);
-            persistSnapshot(msg.payload.dashboard, msg.payload.forum);
+            if (
+              Array.isArray(msg.payload?.dashboard?.commodities) &&
+              msg.payload.dashboard.commodities.length > 0
+            ) {
+              setCommodities(msg.payload.dashboard.commodities);
+              setAlerts(msg.payload.dashboard.alerts || []);
+              setAgencies(msg.payload.dashboard.agencies || []);
+              setLastSyncedAt(msg.payload.dashboard.lastSyncedAt);
+              if (Array.isArray(msg.payload.forum) && msg.payload.forum.length > 0) {
+                setForumPosts(msg.payload.forum);
+                persistSnapshot(msg.payload.dashboard, msg.payload.forum);
+              } else {
+                persistSnapshot(msg.payload.dashboard);
+              }
+            }
             setLoading(false);
           } else if (msg.type === 'price:updated') {
             const {commodity, alert, lastSyncedAt: updatedTime} = msg.payload;
@@ -570,7 +610,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F3F8F1] text-slate-900">
+    <div className="min-h-screen overflow-x-hidden bg-[#F3F8F1] text-slate-900">
       {/* 3-Zone Top Bar Contract */}
       <header className="border-b border-emerald-200 bg-white hc-card">
         <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-8 px-4 py-3.5 sm:px-6">

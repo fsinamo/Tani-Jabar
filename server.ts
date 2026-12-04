@@ -204,6 +204,7 @@ async function startServer() {
   });
 
   app.get('/api/dashboard', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json(getDashboardPayload());
   });
 
@@ -285,6 +286,7 @@ async function startServer() {
   });
 
   app.get('/api/forum', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const region = sanitizeText(req.query.region, 60);
     const commodity = sanitizeText(req.query.commodity, 60);
     let posts = store.forum;
